@@ -155,7 +155,7 @@ public class CamaraCinematica : MonoBehaviour
     // Los dos que cerraron el trato, de lado, con espacio arriba para el letrero de "¡Ganaste!".
     Toma tomaTrato(Celebracion c)
     {
-        Vector3 frente = c.frente + Vector3.back * 0.2f;
+        Vector3 frente = c.frente;   // de lado, así ninguno tapa al otro
         return encuadre(c.bailando ? "trato-baile" : "trato", c.centro, frente.normalized, c.bailando ? 5.2f : 4.6f, 0.9f, 0f, 40f, -0.16f);
     }
 

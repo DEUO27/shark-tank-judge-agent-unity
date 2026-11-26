@@ -9,12 +9,14 @@ public class Gestos : MonoBehaviour
     public Vector3? manoHacia;   // punto del mundo al que va la mano derecha (null = mano normal)
     public bool sacudir;          // sacude la mano (apretón)
     public bool bailando;
-    // Los jueces están sentados en la escena y su animación de pie no mueve las piernas:
-    // mientras celebran copian las piernas de otro personaje que sí está de pie.
+    // Los jueces están sentados en la escena y su animación de pie no mueve cadera, torso ni piernas
+    // (se quedarían a la altura de sentados, hundidos en el piso): mientras celebran copian esa parte
+    // del cuerpo de otro personaje que sí está de pie.
     public Gestos piernasComo;
+    public Vector3 hombroDerecho => brazoDer != null ? brazoDer.position : transform.position + Vector3.up;
 
-    Transform torso, cabeza, brazoIzq, brazoDer, modelo, piernaIzq, piernaDer;
-    Vector3 modeloPos;
+    Transform torso, cabeza, brazoIzq, brazoDer, modelo, piernaIzq, piernaDer, raiz;
+    Vector3 modeloPos, escalaBrazo = Vector3.one;
     float pesoMano, pesoBaile, yawBase, desfase;
     bool listo;
 
@@ -32,7 +34,9 @@ public class Gestos : MonoBehaviour
             else if (t.name == "arm-right") brazoDer = t;
             else if (t.name == "leg-left") piernaIzq = t;
             else if (t.name == "leg-right") piernaDer = t;
+            else if (t.name == "root") raiz = t;
         }
+        if (brazoDer != null) escalaBrazo = brazoDer.localScale;
         var an = GetComponentInChildren<Animator>(true);
         modelo = an != null && an.transform != transform ? an.transform : null;
         if (modelo != null) modeloPos = modelo.localPosition;
@@ -53,6 +57,7 @@ public class Gestos : MonoBehaviour
         bailando = false;
         piernasComo = null;
         pesoMano = pesoBaile = 0f;
+        if (brazoDer != null) brazoDer.localScale = escalaBrazo;
         if (modelo != null) modelo.localPosition = modeloPos;
     }
 
@@ -61,8 +66,10 @@ public class Gestos : MonoBehaviour
         if (torso == null) return;
         if (piernasComo != null)
         {
-            if (piernaIzq != null && piernasComo.piernaIzq != null) piernaIzq.localRotation = piernasComo.piernaIzq.localRotation;
-            if (piernaDer != null && piernasComo.piernaDer != null) piernaDer.localRotation = piernasComo.piernaDer.localRotation;
+            copiar(raiz, piernasComo.raiz);
+            copiar(torso, piernasComo.torso);
+            copiar(piernaIzq, piernasComo.piernaIzq);
+            copiar(piernaDer, piernasComo.piernaDer);
         }
         float dt = Time.deltaTime;
         pesoMano = Mathf.MoveTowards(pesoMano, manoHacia.HasValue ? 1f : 0f, dt / 0.35f);
@@ -82,11 +89,24 @@ public class Gestos : MonoBehaviour
         }
         else if (modelo != null) modelo.localPosition = modeloPos;
 
+        if (brazoDer != null) brazoDer.localScale = escalaBrazo;
         if (pesoMano > 0f && manoHacia.HasValue)
         {
-            Vector3 punto = manoHacia.Value + (sacudir ? Vector3.up * Mathf.Sin(Time.time * 16f) * 0.07f : Vector3.zero);
-            apuntar(brazoDer, Vector3.right, punto, Mathf.SmoothStep(0f, 1f, pesoMano));
+            float k = Mathf.SmoothStep(0f, 1f, pesoMano);
+            Vector3 punto = manoHacia.Value + (sacudir ? Vector3.up * Mathf.Sin(Time.time * 16f) * 0.06f : Vector3.zero);
+            apuntar(brazoDer, Vector3.right, punto, k);
+            // El brazo se estira lo justo para llegar a la mano del otro (estilo caricatura).
+            float largo = brazoDer.TransformVector(new Vector3(0.28f, 0f, 0f)).magnitude;
+            float estirar = Mathf.Clamp(Vector3.Distance(brazoDer.position, punto) / Mathf.Max(0.01f, largo), 1f, 6f);
+            brazoDer.localScale = new Vector3(escalaBrazo.x * Mathf.Lerp(1f, estirar, k), escalaBrazo.y, escalaBrazo.z);
         }
+    }
+
+    static void copiar(Transform a, Transform de)
+    {
+        if (a == null || de == null) return;
+        a.localPosition = de.localPosition;
+        a.localRotation = de.localRotation;
     }
 
     // El brazo izquierdo se extiende hacia -X de su hueso y el derecho hacia +X.

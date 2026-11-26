@@ -87,8 +87,11 @@ public class Celebracion : MonoBehaviour
         Vector3 atras = piso(c + largo * a + corto * detras);
         Vector3 w1 = piso(c + largo * extremo * (mitadLargo + 0.7f) + corto * detras);
         Vector3 w2 = piso(c + largo * extremo * (mitadLargo + 0.7f) + corto * ladoFrente * (mitadCorto + 0.9f));
-        Vector3 mJuez = piso(c + largo * a + corto * ladoFrente * (mitadCorto + 0.9f));
-        Vector3 mEmp = mJuez + corto * ladoFrente * 1.0f;
+        // Se encuentran en medio del escenario, entre la plataforma del emprendedor y la mesa.
+        Vector3 medioEscenario = piso((e + c) * 0.5f);
+        Vector3 ejeEscenario = piso(c - e).normalized;
+        Vector3 mJuez = medioEscenario + ejeEscenario * 0.95f;
+        Vector3 mEmp = medioEscenario - ejeEscenario * 0.95f;
 
         centro = (mJuez + mEmp) * 0.5f + Vector3.up * 0.9f;
         Vector3 f = Vector3.Cross(Vector3.up, (mEmp - mJuez).normalized);
@@ -109,7 +112,10 @@ public class Celebracion : MonoBehaviour
         if (animEmp != null && parado != null) animEmp.runtimeAnimatorController = parado;
         gJuez.piernasComo = gEmp;   // de pie, con las piernas rectas
         yield return girar(juez.transform, mEmp - mJuez, emprendedor.transform, mJuez - mEmp);
-        Vector3 manos = (mJuez + mEmp) * 0.5f + Vector3.up * 0.95f;
+        gJuez.piernasComo = gEmp;
+        yield return null;   // un cuadro para que la pose de pie ya esté aplicada
+        // Las dos manos derechas se encuentran entre los hombros, un poco abajo.
+        Vector3 manos = (gEmp.hombroDerecho + gJuez.hombroDerecho) * 0.5f - Vector3.up * 0.12f;
         gEmp.manoHacia = manos; gJuez.manoHacia = manos;
         yield return new WaitForSeconds(0.45f);
         gEmp.sacudir = gJuez.sacudir = true;

@@ -48,3 +48,12 @@ Thumbs.db
 # Material de entregas (no es parte del proyecto)
 /Entrega_Escena/
 /Capturas/
+
+# Agentes en local (entorno de Python y logs)
+/Agentes/.venv/
+/Agentes/logs/
+__pycache__/
+
+# Música con derechos de autor (Shark Tank): cada quien la genera en su computadora, ver README
+/Assets/Resources/Audio/musica_shark_tank.ogg
+/Assets/Resources/Audio/musica_shark_tank.ogg.meta

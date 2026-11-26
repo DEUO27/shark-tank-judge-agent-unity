@@ -57,3 +57,7 @@ __pycache__/
 # Música con derechos de autor (Shark Tank): cada quien la genera en su computadora, ver README
 /Assets/Resources/Audio/musica_shark_tank.ogg
 /Assets/Resources/Audio/musica_shark_tank.ogg.meta
+
+# Respaldo automático de Unity tras un cierre inesperado
+/Assets/_Recovery/
+/Assets/_Recovery.meta

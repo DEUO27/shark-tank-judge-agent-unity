@@ -1,8 +1,7 @@
 using UnityEngine;
 
 // Cámara cinemática: siempre en movimiento suave y cambia de toma según lo que pasa.
-//  - Antes de la sesión: recorre la escena (general, emprendedor, pantalla, jueces).
-//    El formulario tapa la izquierda, así que el sujeto va a la derecha del cuadro.
+//  - Antes de la sesión: recorre la escena (general, emprendedor, pantalla, jueces) detrás del menú.
 //  - Durante la sesión: enfoca a quien habla. El emprendedor queda a la derecha del cuadro
 //    (su retrato sale a la izquierda) y los jueces a la izquierda (su retrato sale a la derecha).
 //  - Mientras los agentes piensan: la mesa de jueces. Si un juez se va: toma abierta para verlo salir.
@@ -19,6 +18,8 @@ public class CamaraCinematica : MonoBehaviour
     public float acercamiento = 0.12f;
     [Tooltip("Vaivén lateral de la cámara (unidades)")]
     public float vaiven = 0.3f;
+    [Tooltip("Segundos con la toma general antes de acercarse al emprendedor que llora")]
+    public float segundosAntesDelLlanto = 2.5f;
 
     struct Toma
     {
@@ -109,19 +110,25 @@ public class CamaraCinematica : MonoBehaviour
             switch ((int)(Time.time / segundosPorTomaLibre) % 4)
             {
                 case 0: return general();
-                case 1: return tomaEmprendedor(0.2f, "libre-emprendedor");
+                case 1: return tomaEmprendedor(0f, "libre-emprendedor");
                 case 2: return tomaPantalla();
-                default: return tomaJueces(0.18f, "libre-jueces");
+                default: return tomaJueces(0f, "libre-jueces");
             }
         }
 
-        if (ronda.terminada) return general();
+        if (ronda.terminada)
+        {
+            // Primero la toma general con el letrero; si perdió, luego se acerca a verlo llorar.
+            if (ronda.resultadoFinal == "pierde" && Time.time - ronda.momentoFin > segundosAntesDelLlanto) return tomaLlanto();
+            if (ronda.celebracion != null && ronda.celebracion.activa) return tomaTrato(ronda.celebracion);
+            return general();
+        }
 
         foreach (Juez j in ronda.jueces)
             if (j != null && j.saliendo) return tomaSalida(j);
 
         var m = ronda.mensajeActual;
-        if (m != null && dialogo != null && dialogo.ocupado)
+        if (m != null && dialogo != null && (dialogo.ocupado || dialogo.pidiendo))
         {
             Juez juez = ronda.juezPorClave(m.clave);
             return juez != null ? tomaJuez(juez) : tomaEmprendedor(0.17f, "habla-emprendedor");
@@ -143,6 +150,22 @@ public class CamaraCinematica : MonoBehaviour
         Vector3 frente = (emprendedor.transform.forward + Vector3.back * 0.35f).normalized;
         // Ocupa ~60 % del alto visible (la caja de diálogo tapa la parte de abajo).
         return encuadre(nombre, b.center, frente, b.size.y / 0.6f, 0.9f, lado, 40f, 0.1f);
+    }
+
+    // Los dos que cerraron el trato, de lado, con espacio arriba para el letrero de "¡Ganaste!".
+    Toma tomaTrato(Celebracion c)
+    {
+        Vector3 frente = c.frente + Vector3.back * 0.2f;
+        return encuadre(c.bailando ? "trato-baile" : "trato", c.centro, frente.normalized, c.bailando ? 5.2f : 4.6f, 0.9f, 0f, 40f, -0.16f);
+    }
+
+    Toma tomaLlanto()
+    {
+        if (emprendedor == null) return general();
+        Bounds b = limites(emprendedor.gameObject);
+        Vector3 frente = (emprendedor.transform.forward + Vector3.back * 0.35f).normalized;
+        // Centrado y un poco arriba: abajo en medio va el botón de Reintentar.
+        return encuadre("llora", b.center, frente, b.size.y / 0.4f, 0.6f, 0f, 36f, 0.13f);
     }
 
     Toma tomaJuez(Juez j)
@@ -204,7 +227,7 @@ public class CamaraCinematica : MonoBehaviour
             Bounds b = limites(pantalla.gameObject);
             centro = b.center; ancho = b.size.x; frente = Vector3.back;
         }
-        return encuadreAncho("libre-pantalla", centro, (frente + Vector3.left * 0.15f).normalized, ancho / 0.36f, 0.3f, 0.2f, 42f);
+        return encuadreAncho("libre-pantalla", centro, (frente + Vector3.left * 0.15f).normalized, ancho / 0.36f, 0.3f, 0f, 42f);
     }
 
     // ---------- Encuadres ----------
@@ -242,10 +265,14 @@ public class CamaraCinematica : MonoBehaviour
 
     static Bounds limites(GameObject g)
     {
-        var rs = g.GetComponentsInChildren<Renderer>();
-        if (rs.Length == 0) return new Bounds(g.transform.position, Vector3.one);
-        Bounds b = rs[0].bounds;
-        for (int i = 1; i < rs.Length; i++) b.Encapsulate(rs[i].bounds);
+        // Solo el cuerpo: las partículas (lágrimas) no cuentan para el encuadre.
+        bool hay = false;
+        Bounds b = new Bounds(g.transform.position, Vector3.one);
+        foreach (var r in g.GetComponentsInChildren<Renderer>())
+        {
+            if (r is ParticleSystemRenderer) continue;
+            if (!hay) { b = r.bounds; hay = true; } else b.Encapsulate(r.bounds);
+        }
         return b;
     }
 }

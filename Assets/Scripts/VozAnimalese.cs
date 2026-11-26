@@ -58,6 +58,20 @@ public class VozAnimalese : MonoBehaviour
         fuente.PlayOneShot(clip, volumen);
     }
 
+    // Una sílaba suelta, sin contar letras (para sollozos y efectos). altura multiplica el tono.
+    public void silaba(char c, Perfil perfil, float altura = 1f)
+    {
+        if (!activa || perfil == null) return;
+        int vocal = vocalDe(c);
+        if (!cache.TryGetValue((perfil.tono, vocal), out var clip))
+        {
+            clip = sintetizar(perfil.tono, vocal, perfil.duracion);
+            cache[(perfil.tono, vocal)] = clip;
+        }
+        fuente.pitch = altura + Random.Range(-perfil.variacion, perfil.variacion);
+        fuente.PlayOneShot(clip, volumen);
+    }
+
     static int vocalDe(char c)
     {
         switch (char.ToLowerInvariant(c))

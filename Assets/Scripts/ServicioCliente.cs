@@ -24,6 +24,40 @@ public class PeticionIniciar
     public bool usar_idea_por_defecto = true;
     public IdeaNegocio idea = new IdeaNegocio();
     public string idioma = "es";   // "es" o "en": idioma en que hablan los agentes
+    public bool responde_usuario = true;   // true = el usuario contesta las preguntas de los jueces
+}
+
+[Serializable]
+public class OfertaServicio
+{
+    public string clave;        // financial | technical | market
+    public string juez;
+    public string monto;        // p. ej. "MXN 1,200,000"
+    public string porcentaje;   // p. ej. "20%"
+    public string condiciones;
+}
+
+[Serializable]
+public class PeticionNegociar
+{
+    public string accion = "aceptar";   // "aceptar" o "contraoferta"
+    public string clave = "";
+    public string monto = "";
+    public string porcentaje = "";
+    public string mensaje = "";
+}
+
+[Serializable]
+public class RespuestaSugerida
+{
+    public string texto = "";
+}
+
+[Serializable]
+public class PeticionRespuesta
+{
+    public string texto = "";
+    public bool usar_agente;   // true = esta vez contesta el agente emprendedor
 }
 
 [Serializable]
@@ -66,6 +100,11 @@ public class SesionServicio
     public string error;
     public IdeaResumen idea;
     public int total_mensajes;
+    public int pregunta = -1;   // id del mensaje (pregunta de un juez) que el usuario debe contestar
+    public string fase;         // "rondas" o "negociacion"
+    public OfertaServicio[] ofertas;   // ofertas de los jueces sobre la mesa
+    public OfertaServicio trato;       // la oferta aceptada (clave vacía si no hubo trato)
+    public int turno_negociacion;      // cambia cada vez que el Servicio espera la decisión del usuario
 }
 
 // Habla con el Servicio por HTTP: revisa la conexión, inicia la sesión y consulta el historial.
@@ -161,6 +200,34 @@ public class ServicioCliente : MonoBehaviour
             if (ok) { siguienteMensaje = 0; enSesion = true; }
             alTerminar?.Invoke(ok, texto);
         }));
+    }
+
+    // Respuesta del usuario a las preguntas de los jueces (cuando la sesión la está esperando).
+    public void responder(string texto, bool usarAgente, Action<bool, string> alTerminar)
+    {
+        var p = new PeticionRespuesta { texto = texto ?? "", usar_agente = usarAgente };
+        StartCoroutine(enviar("POST", "/responder", JsonUtility.ToJson(p), alTerminar));
+    }
+
+    // Pide al agente emprendedor una respuesta sugerida para la pregunta pendiente (no la envía).
+    public void sugerir(Action<bool, string> alTerminar)
+    {
+        StartCoroutine(enviar("POST", "/sugerir", "{}", (ok, texto) =>
+        {
+            string sugerencia = "";
+            if (ok)
+            {
+                try { sugerencia = JsonUtility.FromJson<RespuestaSugerida>(texto).texto; }
+                catch (Exception) { ok = false; }
+            }
+            alTerminar?.Invoke(ok, ok ? sugerencia : texto);
+        }));
+    }
+
+    // Negociación: aceptar una oferta o hacer una contraoferta a un juez.
+    public void negociar(PeticionNegociar p, Action<bool, string> alTerminar)
+    {
+        StartCoroutine(enviar("POST", "/negociar", JsonUtility.ToJson(p), alTerminar));
     }
 
     // Detiene la sesión en el Servicio.

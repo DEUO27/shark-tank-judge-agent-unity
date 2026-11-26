@@ -1,12 +1,15 @@
 using System;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 // Caja de diálogo estilo novela visual / Pokémon: el personaje que habla aparece de frente
 // y abajo su caja con el texto letra por letra. Si el texto no cabe se parte en páginas.
 // Se avanza con Espacio, Enter o clic en la caja.
+// Cuando un juez pregunta, la caja se queda con su pregunta y abajo aparece una línea para contestar
+// (Enter o ▶ envía; IA escribe una respuesta sugerida en la casilla, que el usuario puede cambiar y enviar).
 public class DialogoNovela : MonoBehaviour
 {
     public float letrasPorSegundo = 45f;
@@ -19,6 +22,8 @@ public class DialogoNovela : MonoBehaviour
     // true mientras hay un mensaje en pantalla que el usuario no ha terminado de leer
     public bool ocupado { get; private set; }
     public bool visible => raiz != null && raiz.activeSelf;
+    // true mientras la caja espera que el usuario conteste una pregunta
+    public bool pidiendo { get; private set; }
 
     GameObject raiz;
     RectTransform caja, etiqueta, retratoRect;
@@ -36,6 +41,16 @@ public class DialogoNovela : MonoBehaviour
     bool paginaCompleta, esperando, derecha, forzarAvance;
     Vector2 posRetrato;
 
+    RectTransform filaRespuesta;
+    TMP_InputField campo;
+    TextMeshProUGUI ayudaCampo;
+    Button botonIA, botonEnviar;
+    bool pensandoIA;
+    Action<string> alResponder;
+    Action alPedirAyuda;
+    const float altoCaja = 250f, altoCajaRespuesta = 300f;
+    static readonly Color rosa = new Color32(236, 64, 150, 255);
+
     const float anchoReferencia = 1920f;
 
     void Awake()
@@ -50,6 +65,7 @@ public class DialogoNovela : MonoBehaviour
     public void mostrar(string quien, Sprite imagen, bool aLaDerecha, Color colorNombre, string mensaje, Action terminado,
                         VozAnimalese.Perfil perfil = null)
     {
+        cerrarRespuesta();
         perfilVoz = perfil;
         voz.reiniciar();
         raiz.SetActive(true);
@@ -93,10 +109,107 @@ public class DialogoNovela : MonoBehaviour
 
     public void ocultar()
     {
+        cerrarRespuesta();
         ocupado = false;
         esperando = false;
         alTerminar = null;
         if (raiz != null) raiz.SetActive(false);
+    }
+
+    // Deja la pregunta en la caja y abajo una línea para contestar.
+    public void pedirRespuesta(string quien, Sprite imagen, bool aLaDerecha, Color colorNombre, string pregunta,
+                               Action<string> responder, Action ayuda)
+    {
+        if (!(visible && nombre.text == quien && texto.text == pregunta))
+            mostrar(quien, imagen, aLaDerecha, colorNombre, pregunta, null, null);
+        ocupado = false;
+        esperando = false;
+        puntos.gameObject.SetActive(false);
+        flecha.gameObject.SetActive(false);
+        pidiendo = true;
+        alResponder = responder;
+        alPedirAyuda = ayuda;
+        caja.sizeDelta = new Vector2(caja.sizeDelta.x, altoCajaRespuesta);
+        ajustarTexto(true);
+        filaRespuesta.gameObject.SetActive(true);
+        campo.text = "";
+        ponerPensando(false);
+        enfocar();
+    }
+
+    // Respuesta sugerida por el agente: va a la casilla y el usuario decide si la cambia y la envía.
+    public void ponerSugerencia(string sugerencia)
+    {
+        if (!pidiendo) return;
+        ponerPensando(false);
+        if (!string.IsNullOrWhiteSpace(sugerencia)) campo.text = sugerencia.Trim();
+        enfocar();
+        campo.MoveTextEnd(false);
+    }
+
+    void ponerPensando(bool si)
+    {
+        pensandoIA = si;
+        campo.interactable = !si;
+        botonIA.interactable = botonEnviar.interactable = !si;
+        ayudaCampo.text = si ? "La IA está escribiendo una respuesta..." : "Escribe tu respuesta...";
+        if (si) campo.text = "";
+    }
+
+    void enfocar()
+    {
+        if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(campo.gameObject);
+        campo.ActivateInputField();
+    }
+
+    void cerrarRespuesta()
+    {
+        if (!pidiendo) return;
+        pidiendo = false;
+        alResponder = null;
+        alPedirAyuda = null;
+        filaRespuesta.gameObject.SetActive(false);
+        caja.sizeDelta = new Vector2(caja.sizeDelta.x, altoCaja);
+        ajustarTexto(false);
+        if (EventSystem.current != null && EventSystem.current.currentSelectedGameObject == campo.gameObject)
+            EventSystem.current.SetSelectedGameObject(null);
+    }
+
+    // En modo respuesta el texto deja sitio abajo para la línea y se achica si no cabe.
+    void ajustarTexto(bool respuesta)
+    {
+        foreach (var t in new[] { texto, sombra })
+        {
+            float d = t == sombra ? 3f : 0f;
+            var r = (RectTransform)t.transform;
+            r.offsetMin = new Vector2(54f + d, (respuesta ? 136f : 40f) - d);
+            r.offsetMax = new Vector2(-84f + d, -38f - d);
+            t.enableAutoSizing = respuesta;
+            t.fontSizeMin = 22f;
+            t.fontSizeMax = tamanoTexto;
+            if (!respuesta) t.fontSize = tamanoTexto;
+            t.overflowMode = respuesta ? TextOverflowModes.Ellipsis : TextOverflowModes.Page;
+            if (respuesta) { t.pageToDisplay = 1; t.maxVisibleCharacters = 99999; }
+        }
+    }
+
+    void enviarRespuesta()
+    {
+        if (!pidiendo || pensandoIA) return;
+        string t = campo.text.Trim();
+        if (t.Length == 0) { campo.ActivateInputField(); return; }
+        var r = alResponder;
+        cerrarRespuesta();
+        esperar();
+        r?.Invoke(t);
+    }
+
+    // IA: no envía nada, solo pide una respuesta sugerida para la casilla.
+    void pedirAyuda()
+    {
+        if (!pidiendo || pensandoIA) return;
+        ponerPensando(true);
+        alPedirAyuda?.Invoke();
     }
 
     void abrirPagina(int p)
@@ -263,6 +376,8 @@ public class DialogoNovela : MonoBehaviour
         puntos.fontSize = 48;
         puntos.gameObject.SetActive(false);
 
+        construirRespuesta(fuente);
+
         // Etiqueta con el nombre
         etiqueta = crear("Nombre", caja);
         etiqueta.sizeDelta = new Vector2(320f, 64f);
@@ -279,6 +394,119 @@ public class DialogoNovela : MonoBehaviour
         nombre.alignment = TextAlignmentOptions.Center;
         nombre.overflowMode = TextOverflowModes.Overflow;
         nombre.textWrappingMode = TextWrappingModes.NoWrap;
+    }
+
+    // Línea para contestar: campo de texto, botón IA y botón ▶ (con el mismo estilo pixelado de la caja).
+    void construirRespuesta(TMP_FontAsset fuente)
+    {
+        const float alto = 84f, hueco = 12f;
+        filaRespuesta = crear("Respuesta", caja);
+        filaRespuesta.anchorMin = new Vector2(0f, 0f);
+        filaRespuesta.anchorMax = new Vector2(1f, 0f);
+        filaRespuesta.pivot = new Vector2(0.5f, 0f);
+        filaRespuesta.offsetMin = new Vector2(46f, 34f);
+        filaRespuesta.offsetMax = new Vector2(-46f, 34f + alto);
+
+        // Campo
+        var fondo = crear("Campo", filaRespuesta);
+        fondo.anchorMin = Vector2.zero; fondo.anchorMax = Vector2.one;
+        fondo.offsetMin = Vector2.zero; fondo.offsetMax = new Vector2(-(alto + hueco) * 2f, 0f);
+        var img = fondo.gameObject.AddComponent<Image>();
+        img.sprite = crearCampo();
+        img.type = Image.Type.Sliced;
+        img.pixelsPerUnitMultiplier = 0.5f;
+        var area = crear("Area", fondo);
+        area.anchorMin = Vector2.zero; area.anchorMax = Vector2.one;
+        area.offsetMin = new Vector2(22f, 12f); area.offsetMax = new Vector2(-22f, -12f);
+        area.gameObject.AddComponent<RectMask2D>();
+        var ph = crearTexto("Ayuda", area, fuente, new Color32(150, 152, 168, 255));
+        var tx = crearTexto("Texto", area, fuente, colorTexto);
+        foreach (var t in new[] { ph, tx })
+        {
+            var r = (RectTransform)t.transform;
+            r.offsetMin = r.offsetMax = Vector2.zero;
+            t.fontSize = 28;
+            t.lineSpacing = 0f;
+            t.overflowMode = TextOverflowModes.Overflow;
+            t.alignment = TextAlignmentOptions.MidlineLeft;
+        }
+        ph.text = "Escribe tu respuesta...";
+        ph.fontStyle = FontStyles.Italic;
+        ayudaCampo = ph;
+        campo = fondo.gameObject.AddComponent<TMP_InputField>();
+        campo.textViewport = area;
+        campo.textComponent = tx;
+        campo.placeholder = ph;
+        if (fuente != null) campo.fontAsset = fuente;
+        campo.pointSize = 28f;
+        campo.targetGraphic = img;
+        campo.lineType = TMP_InputField.LineType.MultiLineSubmit;   // Enter envía; el texto largo baja de línea
+        campo.caretColor = colorAcento;
+        campo.customCaretColor = true;
+        campo.caretWidth = 3;
+        campo.selectionColor = new Color(colorAcento.r, colorAcento.g, colorAcento.b, 0.3f);
+        campo.onSubmit.AddListener(_ => enviarRespuesta());
+
+        // Botón IA: que conteste el agente emprendedor
+        var ia = botonCaja("IA", filaRespuesta, -(alto + hueco), alto, Color.white, pedirAyuda);
+        botonIA = ia.GetComponent<Button>();
+        var tia = crearTexto("Texto", ia, fuente, colorAcento);
+        var rt = (RectTransform)tia.transform; rt.offsetMin = rt.offsetMax = Vector2.zero;
+        tia.text = "IA";
+        tia.fontSize = 30;
+        tia.alignment = TextAlignmentOptions.Center;
+        tia.overflowMode = TextOverflowModes.Overflow;
+
+        // Botón ▶: enviar
+        var env = botonCaja("Enviar", filaRespuesta, 0f, alto, rosa, enviarRespuesta);
+        botonEnviar = env.GetComponent<Button>();
+        var icono = crear("Icono", env);
+        icono.anchorMin = icono.anchorMax = new Vector2(0.5f, 0.5f);
+        icono.sizeDelta = new Vector2(34f, 26f);
+        icono.localEulerAngles = new Vector3(0f, 0f, 90f);   // la flecha ▼ girada apunta a la derecha
+        var imgIcono = icono.gameObject.AddComponent<Image>();
+        imgIcono.sprite = crearFlecha();
+        imgIcono.raycastTarget = false;
+
+        filaRespuesta.gameObject.SetActive(false);
+    }
+
+    RectTransform botonCaja(string n, RectTransform padre, float x, float lado, Color color, UnityEngine.Events.UnityAction accion)
+    {
+        var r = crear(n, padre);
+        r.anchorMin = r.anchorMax = new Vector2(1f, 0.5f);
+        r.pivot = new Vector2(1f, 0.5f);
+        r.sizeDelta = new Vector2(lado, lado);
+        r.anchoredPosition = new Vector2(x, 0f);
+        var img = r.gameObject.AddComponent<Image>();
+        img.sprite = crearCampo();
+        img.type = Image.Type.Sliced;
+        img.pixelsPerUnitMultiplier = 0.5f;
+        img.color = color;
+        var b = r.gameObject.AddComponent<Button>();
+        b.targetGraphic = img;
+        var c = b.colors;
+        c.highlightedColor = new Color(0.92f, 0.92f, 0.96f); c.pressedColor = new Color(0.8f, 0.8f, 0.86f);
+        b.colors = c;
+        b.onClick.AddListener(accion);
+        return r;
+    }
+
+    // Recuadro gris claro con borde de color, para el campo y los botones.
+    Sprite crearCampo()
+    {
+        const int tam = 32, radio = 8, borde = 12;
+        var tex = new Texture2D(tam, tam, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+        Color relleno = new Color32(238, 240, 247, 255);
+        for (int y = 0; y < tam; y++)
+            for (int x = 0; x < tam; x++)
+            {
+                float d = distanciaAlBorde(x + 0.5f, y + 0.5f, tam, radio);
+                tex.SetPixel(x, y, d < 0f ? Color.clear : d < 3f ? colorAcento : relleno);
+            }
+        tex.Apply();
+        return Sprite.Create(tex, new Rect(0, 0, tam, tam), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect,
+                             new Vector4(borde, borde, borde, borde));
     }
 
     RectTransform crear(string n, Transform padre)

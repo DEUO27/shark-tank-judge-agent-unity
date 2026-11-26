@@ -10,6 +10,8 @@ public class RondaManager : MonoBehaviour
     public string idioma = "es";      // idioma en que hablan los agentes en esta sesión
     public int turno = 0;
     public bool terminada = false;
+    public string resultadoFinal = "";   // gana | pierde | sin_decision (cuando terminada)
+    public float momentoFin;             // Time.time en que terminó la sesión
 
     public Juez[] jueces;
     public Marcador marcador;
@@ -49,6 +51,8 @@ public class RondaManager : MonoBehaviour
             pantalla.textoDetalle.enableAutoSizing = true;
         }
         mostrarIdea("", "", "", "", "");
+        celebracion = GetComponent<Celebracion>();
+        if (celebracion == null) celebracion = gameObject.AddComponent<Celebracion>();
         if (GetComponent<CamaraCinematica>() == null) gameObject.AddComponent<CamaraCinematica>();
         if (GetComponent<MusicaFondo>() == null) gameObject.AddComponent<MusicaFondo>();
         if (GetComponent<LanzadorAgentes>() == null) gameObject.AddComponent<LanzadorAgentes>();
@@ -75,8 +79,10 @@ public class RondaManager : MonoBehaviour
 
     void recibirSesion(SesionServicio s)
     {
+        // Si la pantalla ya muestra esa idea (la escribió el formulario), se deja como está:
+        // así no se cambia el texto en español por la ficha en inglés del notebook.
         bool ideaNueva = s.idea != null && !string.IsNullOrEmpty(s.idea.nombre) &&
-                         (ultimaSesion == null || ultimaSesion.idea == null || ultimaSesion.idea.nombre != s.idea.nombre);
+                         (pantalla == null || pantalla.nombre != s.idea.nombre);
         ultimaSesion = s;
         if (ideaNueva) mostrarIdea(s.idea.nombre, s.idea.descripcion, s.idea.mercado, s.idea.traccion, s.idea.inversion);
     }
@@ -97,6 +103,28 @@ public class RondaManager : MonoBehaviour
         pantalla.mostrar();
     }
 
+    // El usuario está contestando la pregunta de un juez (en la caja de diálogo).
+    public bool esperandoRespuesta => dialogo != null && dialogo.pidiendo;
+    int preguntaRespondida = -1;
+
+    // Negociación: el Servicio espera que el usuario acepte una oferta o haga una contraoferta.
+    public bool esperandoDecision => !terminada && ultimaSesion != null && ultimaSesion.estado == "esperando_decision" &&
+                                     ultimaSesion.turno_negociacion != decisionEnviada &&
+                                     pendientes.Count == 0 && !dialogo.ocupado && !alguienSaliendo();
+    int decisionEnviada = -1;
+    public Celebracion celebracion { get; private set; }
+
+    public void negociar(PeticionNegociar p, System.Action<bool, string> alTerminar)
+    {
+        int turno = ultimaSesion != null ? ultimaSesion.turno_negociacion : -1;
+        decisionEnviada = turno;
+        servicio.negociar(p, (ok, r) =>
+        {
+            if (!ok) decisionEnviada = -1;   // se vuelven a mostrar las ofertas
+            alTerminar?.Invoke(ok, r);
+        });
+    }
+
     void Update()
     {
         if (dialogo.ocupado || alguienSaliendo()) return;   // el usuario lee, o un juez se va caminando
@@ -108,11 +136,16 @@ public class RondaManager : MonoBehaviour
         {
             terminar(ultimaSesion.resultado);
         }
-        else if (ultimaSesion != null && ultimaSesion.estado == "error")
+        else if (!terminada && ultimaSesion != null && ultimaSesion.estado == "esperando_respuesta" &&
+                 ultimaSesion.pregunta != preguntaRespondida)
         {
-            dialogo.ocultar();
+            if (!dialogo.pidiendo) pedirRespuesta(ultimaSesion.pregunta);   // le toca contestar a ese juez
         }
-        else if (dialogo.visible)
+        else if (ultimaSesion != null && (ultimaSesion.estado == "error" || ultimaSesion.estado == "esperando_decision"))
+        {
+            dialogo.ocultar();         // error, o toca decidir las ofertas (FormularioIdea muestra el panel)
+        }
+        else if (dialogo.visible && !dialogo.pidiendo)
         {
             dialogo.esperar();         // "..." mientras el siguiente agente piensa
         }
@@ -137,10 +170,40 @@ public class RondaManager : MonoBehaviour
         if (juez != null)
         {
             turno++;
-            if (m.decision == "INVEST") juez.invertir();
+            if (m.decision == "INVEST" || m.decision == "ACCEPT") juez.invertir();   // hace una oferta y sigue en la mesa
             else if (m.decision != "OUT") juez.preguntar();
         }
         actualizar();
+    }
+
+    // La pregunta del juez se queda en la caja y abajo el usuario escribe su respuesta, juez por juez.
+    void pedirRespuesta(int id)
+    {
+        MensajeServicio m = null;
+        foreach (var x in conversacion) if (x.id == id) m = x;
+        Juez juez = m != null ? juezPorClave(m.clave) : null;
+        if (juez == null) return;
+        mensajeActual = m;
+        dialogo.pedirRespuesta(nombreJuez(juez.especialidad), retratoDe(juez.especialidad), true, colorDe(juez.especialidad),
+                               textoDialogo(m.contenido, ""),
+                               texto => enviarRespuesta(id, texto),
+                               // IA: el agente escribe una respuesta en la casilla; el usuario la envía si quiere.
+                               () => servicio.sugerir((ok, texto) =>
+                               {
+                                   if (!ok) Debug.LogWarning("No se pudo pedir la sugerencia: " + texto);
+                                   dialogo.ponerSugerencia(ok ? texto : "");
+                               }));
+    }
+
+    void enviarRespuesta(int id, string texto)
+    {
+        preguntaRespondida = id;
+        servicio.responder(texto, false, (ok, r) =>
+        {
+            if (ok) return;
+            Debug.LogWarning("No se pudo enviar la respuesta: " + r);
+            preguntaRespondida = -1;   // se vuelve a pedir
+        });
     }
 
     bool alguienSaliendo()
@@ -153,14 +216,35 @@ public class RondaManager : MonoBehaviour
     // Texto completo para el diálogo: sin la línea DECISION ni los ** de markdown.
     string textoDialogo(string texto, string decision)
     {
-        texto = Regex.Replace(texto ?? "", @"(?im)^\s*\**\s*DECISION:.*$", "");
+        // La línea DECISION puede venir sola o pegada al final de la pregunta: se quita esté donde esté.
+        // Si es una oferta (DECISION: INVEST (amount: ...; equity: ...; conditions: ...)) se guardan los términos.
+        var mt = Regex.Match(texto ?? "", @"(?i)DECISION:\s*\**\s*INVEST\**\s*\(?([^)\n]*)\)?");
+        string terminos = mt.Success ? terminosOferta(mt.Groups[1].Value).Replace("<", "‹") : "";
+        texto = Regex.Replace(texto ?? "", @"(?i)\**\s*DECISION:\s*\**\s*(INVEST|OUT|QUESTION|ACCEPT)\b[^\n]*", "");
         texto = texto.Replace("**", "").Replace("<", "‹");
         texto = Regex.Replace(texto, @"[ \t]+", " ");
         texto = Regex.Replace(texto, @"\s*\n\s*", "\n").Trim();
         bool es = idioma == "es";
-        if (decision == "INVEST") texto += "\n<color=#1E8C46>" + (es ? "¡Invierto!" : "I'm in!") + "</color>";
+        if (decision == "INVEST")
+            texto += "\n<color=#1E8C46>" + (terminos.Length > 0 ? (es ? "Mi oferta: " : "My offer: ") + terminos : (es ? "¡Invierto!" : "I'm in!")) + "</color>";
+        else if (decision == "ACCEPT") texto += "\n<color=#1E8C46>" + (es ? "¡Acepto tu contraoferta!" : "I accept your counteroffer!") + "</color>";
         else if (decision == "OUT") texto += "\n<color=#C83C3C>" + (es ? "Me retiro." : "I'm out.") + "</color>";
         return texto;
+    }
+
+    // "amount: MXN 1,200,000; equity: 20%; conditions: cerrar 2 pilotos" -> "MXN 1,200,000 por 20% (cerrar 2 pilotos)"
+    string terminosOferta(string t)
+    {
+        var monto = Regex.Match(t, @"(?i)amount\s*:\s*([^;)\n]+)");
+        var parte = Regex.Match(t, @"(?i)equity\s*:\s*([\d.,]+\s*%)");
+        var cond = Regex.Match(t, @"(?i)conditions\s*:\s*([^)\n]+)");
+        if (!monto.Success && !parte.Success) return t.Trim();
+        bool es = idioma == "es";
+        string s = (monto.Success ? monto.Groups[1].Value.Trim().TrimEnd('.', ',', ';') : "") +
+                   (parte.Success ? (es ? " por " : " for ") + parte.Groups[1].Value.Replace(" ", "") : "");
+        string c = cond.Success ? cond.Groups[1].Value.Trim().TrimEnd('.') : "";
+        if (c.Length > 0 && !Regex.IsMatch(c, @"(?i)^(none|ninguna|sin condiciones|no conditions|-)$")) s += " (" + c + ")";
+        return s.Trim();
     }
 
     // Voz de cada personaje (tono en Hz): el financiero grave, las juezas agudas, el emprendedor en medio.
@@ -239,31 +323,37 @@ public class RondaManager : MonoBehaviour
         // El final lo decide Update cuando el usuario termina de leer el último mensaje.
     }
 
-    public void terminar()
-    {
-        terminada = true;
-        dialogo.ocultar();                                       // deja ver el resultado
-        bool alguienInvirtio = false;
-        foreach (Juez j in jueces)
-            if (j != null && j.estado == EstadoJuez.invirtio) alguienInvirtio = true;
-
-        if (resultado != null)
-        {
-            resultado.tipo = alguienInvirtio ? TipoResultado.gana : TipoResultado.pierde;
-            resultado.mostrar();
-        }
-    }
-
-    // Termina con el resultado que mandó el Servicio.
+    // Termina con el resultado que mandó el Servicio: si hubo trato, celebración; si nadie invirtió, llanto.
     public void terminar(string resultadoServicio)
     {
-        if (resultadoServicio == "sin_decision")
+        terminada = true;
+        dialogo.ocultar();
+        momentoFin = Time.time;
+        resultadoFinal = resultadoServicio == "gana" || resultadoServicio == "pierde" ? resultadoServicio : "sin_decision";
+        if (resultado != null)
         {
-            terminada = true;
-            dialogo.ocultar();
-            if (resultado != null) { resultado.tipo = TipoResultado.sin_decision; resultado.mostrar(); }
+            resultado.tipo = resultadoFinal == "gana" ? TipoResultado.gana : resultadoFinal == "pierde" ? TipoResultado.pierde : TipoResultado.sin_decision;
+            resultado.mostrar();
         }
-        else terminar();
+        if (resultadoFinal == "gana")
+        {
+            Juez socio = ultimaSesion != null && ultimaSesion.trato != null ? juezPorClave(ultimaSesion.trato.clave) : null;
+            if (socio == null)
+                foreach (Juez j in jueces) if (j != null && j.estado == EstadoJuez.invirtio && j.gameObject.activeInHierarchy) { socio = j; break; }
+            if (socio != null) celebracion.iniciar(socio);
+        }
+        else if (resultadoFinal == "pierde" && emprendedor != null) emprendedor.llorar();
+    }
+
+    // El trato que se cerró (para la interfaz). Vacío si no hubo.
+    public string textoTrato()
+    {
+        var t = ultimaSesion != null ? ultimaSesion.trato : null;
+        if (t == null || string.IsNullOrEmpty(t.clave)) return "";
+        Juez j = juezPorClave(t.clave);
+        bool es = idioma == "es";
+        string quien = j != null ? nombreJuez(j.especialidad) : t.juez;
+        return (es ? "Trato con el " + quien.ToLowerInvariant() + ": " : "Deal with the " + quien + ": ") + t.monto + (es ? " por " : " for ") + t.porcentaje;
     }
 
     // Deja la escena como al inicio: jueces en la mesa, sin resultado y sin mensajes.
@@ -274,6 +364,11 @@ public class RondaManager : MonoBehaviour
         mensajeActual = null;
         ultimaSesion = null;
         terminada = false;
+        resultadoFinal = "";
+        preguntaRespondida = -1;
+        decisionEnviada = -1;
+        if (celebracion != null) celebracion.detener();
+        if (emprendedor != null) emprendedor.dejarDeLlorar();
         ronda = 1;
         turno = 0;
         foreach (Juez j in jueces)

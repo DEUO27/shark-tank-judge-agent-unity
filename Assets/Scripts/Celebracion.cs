@@ -24,7 +24,7 @@ public class Celebracion : MonoBehaviour
     Gestos gEmp, gJuez;
     ParticleSystem confeti;
     Coroutine rutina;
-    bool guardado;
+    bool guardado, irJuezTermino;
 
     void guardar()
     {
@@ -54,7 +54,7 @@ public class Celebracion : MonoBehaviour
     // Deja todo como estaba (el juez lo regresa RondaManager con volverALaMesa).
     public void detener()
     {
-        if (rutina != null) StopCoroutine(rutina);
+        StopAllCoroutines();   // la secuencia y las caminatas o esperas que lanzó
         rutina = null;
         activa = apreton = bailando = false;
         if (gEmp != null) gEmp.quieto();
@@ -101,11 +101,17 @@ public class Celebracion : MonoBehaviour
 
         // ---------- Caminan los dos ----------
         if (animJuez != null && caminar != null) animJuez.runtimeAnimatorController = caminar;
-        if (animEmp != null && caminar != null) animEmp.runtimeAnimatorController = caminar;
         var irJuez = StartCoroutine(recorrer(juez.transform, new[] { atras, w1, w2, mJuez }, true));
         yield return new WaitForSeconds(0.8f);   // el emprendedor sale un poco después
+        // Solo anima la caminata mientras se mueve; al llegar se queda parado esperando al juez, mirándolo.
+        if (animEmp != null && caminar != null) animEmp.runtimeAnimatorController = caminar;
         yield return recorrer(emprendedor.transform, new[] { mEmp }, false);
+        if (animEmp != null && parado != null) animEmp.runtimeAnimatorController = parado;
+        irJuezTermino = false;
+        var esperar = StartCoroutine(mirarMientras(emprendedor.transform, juez.transform, () => irJuezTermino));
         yield return irJuez;
+        irJuezTermino = true;
+        yield return esperar;
 
         // ---------- Se miran y se dan la mano ----------
         if (animJuez != null && parado != null) animJuez.runtimeAnimatorController = parado;
@@ -199,6 +205,19 @@ public class Celebracion : MonoBehaviour
                 yield return null;
             }
             quien.position = destino;
+        }
+    }
+
+    // Mientras espera, quien ya llegó sigue con la mirada al que todavía camina.
+    IEnumerator mirarMientras(Transform quien, Transform aQuien, System.Func<bool> listo)
+    {
+        while (!listo())
+        {
+            Vector3 hacia = aQuien.position - quien.position;
+            hacia.y = 0f;
+            if (hacia.sqrMagnitude > 0.0001f)
+                quien.rotation = Quaternion.Slerp(quien.rotation, Quaternion.LookRotation(hacia.normalized), 1f - Mathf.Exp(-Time.deltaTime * 6f));
+            yield return null;
         }
     }
 

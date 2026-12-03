@@ -458,7 +458,7 @@ public class FormularioIdea : MonoBehaviour
         var botones = fila(col, 14f, 58f);
         var ejemplo = boton(botones, "Usar ejemplo", anillo, textoClaro, usarEjemplo, 58f, 19f);
         ancho(ejemplo.gameObject, 200f);
-        botonIniciar = boton(botones, "Iniciar sesión  ▶", redondo, Color.white, iniciar, 58f, 21f);
+        botonIniciar = boton(botones, "Iniciar  ▶", redondo, Color.white, iniciar, 58f, 21f);
         pintar(botonIniciar.GetComponent<Image>(), rosa);
         var colores = botonIniciar.colors;
         colores.disabledColor = new Color(0.45f, 0.45f, 0.55f, 0.6f);

@@ -48,7 +48,7 @@ public class DialogoNovela : MonoBehaviour
     bool pensandoIA;
     Action<string> alResponder;
     Action alPedirAyuda;
-    const float altoCaja = 250f, altoCajaRespuesta = 300f;
+    const float altoCaja = 250f, altoCajaRespuesta = 344f;
     static readonly Color rosa = new Color32(236, 64, 150, 255);
 
     const float anchoReferencia = 1920f;
@@ -182,7 +182,7 @@ public class DialogoNovela : MonoBehaviour
         {
             float d = t == sombra ? 3f : 0f;
             var r = (RectTransform)t.transform;
-            r.offsetMin = new Vector2(54f + d, (respuesta ? 136f : 40f) - d);
+            r.offsetMin = new Vector2(54f + d, (respuesta ? 180f : 40f) - d);
             r.offsetMax = new Vector2(-84f + d, -38f - d);
             t.enableAutoSizing = respuesta;
             t.fontSizeMin = 22f;
@@ -399,13 +399,13 @@ public class DialogoNovela : MonoBehaviour
     // Línea para contestar: campo de texto, botón IA y botón ▶ (con el mismo estilo pixelado de la caja).
     void construirRespuesta(TMP_FontAsset fuente)
     {
-        const float alto = 84f, hueco = 12f;
+        const float alto = 84f, altoCampo = 128f, hueco = 12f;   // la casilla cabe 3 líneas; los botones son cuadrados
         filaRespuesta = crear("Respuesta", caja);
         filaRespuesta.anchorMin = new Vector2(0f, 0f);
         filaRespuesta.anchorMax = new Vector2(1f, 0f);
         filaRespuesta.pivot = new Vector2(0.5f, 0f);
         filaRespuesta.offsetMin = new Vector2(46f, 34f);
-        filaRespuesta.offsetMax = new Vector2(-46f, 34f + alto);
+        filaRespuesta.offsetMax = new Vector2(-46f, 34f + altoCampo);
 
         // Campo
         var fondo = crear("Campo", filaRespuesta);
@@ -425,10 +425,12 @@ public class DialogoNovela : MonoBehaviour
         {
             var r = (RectTransform)t.transform;
             r.offsetMin = r.offsetMax = Vector2.zero;
-            t.fontSize = 28;
+            t.fontSize = 26;
             t.lineSpacing = 0f;
             t.overflowMode = TextOverflowModes.Overflow;
-            t.alignment = TextAlignmentOptions.MidlineLeft;
+            // Arriba a la izquierda: con el texto centrado en vertical, al bajar de línea el cursor se descuadraba.
+            t.alignment = TextAlignmentOptions.TopLeft;
+            t.textWrappingMode = TextWrappingModes.Normal;
         }
         ph.text = "Escribe tu respuesta...";
         ph.fontStyle = FontStyles.Italic;
@@ -438,7 +440,8 @@ public class DialogoNovela : MonoBehaviour
         campo.textComponent = tx;
         campo.placeholder = ph;
         if (fuente != null) campo.fontAsset = fuente;
-        campo.pointSize = 28f;
+        campo.pointSize = 26f;
+        campo.richText = false;   // lo que se escribe es texto plano (las etiquetas como <b> movían el cursor)
         campo.targetGraphic = img;
         campo.lineType = TMP_InputField.LineType.MultiLineSubmit;   // Enter envía; el texto largo baja de línea
         campo.caretColor = colorAcento;
